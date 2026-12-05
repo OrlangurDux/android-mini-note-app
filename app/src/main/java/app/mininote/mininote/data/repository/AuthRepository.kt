@@ -5,6 +5,7 @@ import app.mininote.mininote.R
 import app.mininote.mininote.data.local.db.dao.CategoryDao
 import app.mininote.mininote.data.local.db.dao.NoteDao
 import app.mininote.mininote.data.local.db.dao.OutboxDao
+import app.mininote.mininote.data.local.prefs.SettingsDataStore
 import app.mininote.mininote.data.local.security.StoredSession
 import app.mininote.mininote.data.local.security.TokenStore
 import app.mininote.mininote.data.remote.ApiResult
@@ -46,6 +47,7 @@ class AuthRepository @Inject constructor(
     private val noteDao: NoteDao,
     private val categoryDao: CategoryDao,
     private val outboxDao: OutboxDao,
+    private val settingsDataStore: SettingsDataStore,
 ) {
     fun isLoggedIn(): Boolean = tokenStore.isValid()
 
@@ -206,5 +208,7 @@ class AuthRepository @Inject constructor(
         noteDao.deleteAll()
         categoryDao.deleteAll()
         outboxDao.deleteAll()
+        // localId категорий привязаны к стёртому кэшу — сохранённый фильтр потерял бы смысл.
+        settingsDataStore.setNotesFilter(null)
     }
 }

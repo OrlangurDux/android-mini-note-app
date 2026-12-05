@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.mininote.mininote.R
 import app.mininote.mininote.ui.components.ErrorBanner
 import app.mininote.mininote.ui.components.PasswordTextField
@@ -128,12 +127,12 @@ fun ForgotCodeScreen(
                 onValueChange = viewModel::onCodeChange,
                 label = { Text(stringResource(R.string.forgot_code_field_label)) },
                 singleLine = true,
-                textStyle = MaterialTheme.typography.headlineSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    textAlign = TextAlign.Center,
-                    letterSpacing = 8.sp,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
                 ),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
@@ -143,7 +142,7 @@ fun ForgotCodeScreen(
             )
             Button(
                 onClick = viewModel::submitCode,
-                enabled = uiState.code.length == 6,
+                enabled = uiState.code.length >= MIN_RESTORE_TOKEN_LENGTH,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.action_confirm))

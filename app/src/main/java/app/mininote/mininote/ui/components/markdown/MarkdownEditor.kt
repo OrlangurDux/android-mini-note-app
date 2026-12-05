@@ -36,6 +36,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextRange
 import app.mininote.mininote.R
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import app.mininote.mininote.util.WikiTrigger
+import app.mininote.mininote.util.findWikiTrigger
+import app.mininote.mininote.util.suggestTitles
+import app.mininote.mininote.util.unescapeWikiBrackets
 import app.mininote.mininote.util.tasksFromEditor
 import app.mininote.mininote.util.tasksToEditor
 import com.mohamedrejeb.richeditor.model.RichTextState
@@ -60,6 +71,8 @@ fun MarkdownEditor(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     minLines: Int = 10,
+    /** Названия заметок для подсказки при вводе `[[` (текущая заметка уже исключена). */
+    linkTitles: List<String> = emptyList(),
 ) {
     val richTextState = rememberRichTextState()
     var lastKnownMarkdown by remember { mutableStateOf<String?>(null) }
@@ -76,7 +89,7 @@ fun MarkdownEditor(
     // Любое редактирование пользователем меняет richTextState.annotatedString — прокидываем
     // актуальный markdown наверх, снова запоминая его, чтобы эффект выше не перезагрузил модель.
     LaunchedEffect(richTextState.annotatedString) {
-        val markdown = tasksFromEditor(richTextState.toMarkdown())
+        val markdown = unescapeWikiBrackets(tasksFromEditor(richTextState.toMarkdown()))
         if (markdown != lastKnownMarkdown) {
             lastKnownMarkdown = markdown
             onValueChange(markdown)
@@ -86,6 +99,20 @@ fun MarkdownEditor(
     val currentSpanStyle = richTextState.currentSpanStyle
     val isBold = currentSpanStyle.fontWeight == FontWeight.Bold
     val isItalic = currentSpanStyle.fontStyle == FontStyle.Italic
+
+    // Подсказка `[[`: триггер считается из текста и курсора; «Назад» закрывает её для этой ссылки.
+    val selection = richTextState.selection
+    val text = richTextState.annotatedString.text
+    val trigger: WikiTrigger? = remember(text, selection) {
+        if (selection.collapsed) findWikiTrigger(text, selection.start) else null
+    }
+    var dismissedStart by remember { mutableStateOf<Int?>(null) }
+    if (trigger == null && dismissedStart != null) dismissedStart = null
+    val suggestions = remember(trigger?.query, linkTitles) {
+        if (trigger == null) emptyList() else suggestTitles(linkTitles, trigger.query)
+    }
+    val showSuggestions = trigger != null && trigger.start != dismissedStart && suggestions.isNotEmpty()
+    BackHandler(enabled = showSuggestions) { dismissedStart = trigger?.start }
 
     Column(modifier = modifier) {
         Row(
@@ -137,6 +164,17 @@ fun MarkdownEditor(
                 Icon(Icons.Filled.Code, contentDescription = stringResource(R.string.markdown_code))
             }
         }
+        if (showSuggestions && trigger != null) {
+            WikiSuggestions(
+                titles = suggestions,
+                onPick = { title ->
+                    val insert = "$title]]"
+                    richTextState.removeTextRange(TextRange(trigger.start, trigger.end))
+                    richTextState.addTextAtIndex(trigger.start, insert)
+                    richTextState.selection = TextRange(trigger.start + insert.length)
+                },
+            )
+        }
         // Поле — приложение для заметок, а не форма: убираем заливку/подчёркивание стандартного
         // Material-поля (RichTextEditorDefaults.filledShape/richTextEditorColors по умолчанию рисуют
         // серый контейнер + индикатор снизу, как у обычного TextField) и внутренние горизонтальные
@@ -154,6 +192,36 @@ fun MarkdownEditor(
             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
+    }
+}
+
+@Composable
+internal fun WikiSuggestions(titles: List<String>, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        tonalElevation = 3.dp,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth().padding(top = 4.dp).testTag("wiki_suggestions"),
+    ) {
+        Column {
+            Text(
+                text = stringResource(R.string.wiki_suggestions_label),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
+            )
+            titles.forEach { title ->
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPick(title) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("wiki_suggestion"),
+                )
+            }
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 
 package app.mininote.mininote.ui.notes
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,10 @@ fun NoteDetailScreen(
     tabletPane: Boolean = false,
     onSaved: (Long) -> Unit = {},
     viewModelKey: String? = null,
+    /** Тап по `[[ссылке]]` или по упоминанию: открыть заметку [localId]. */
+    onOpenNote: (Long) -> Unit = {},
+    /** Планшет: в панели есть история переходов по ссылкам, «назад» возвращает к предыдущей. */
+    canGoBack: Boolean = false,
 ) {
     val viewModel: NoteDetailViewModel = hiltViewModel<NoteDetailViewModel, NoteDetailViewModel.Factory>(
         key = viewModelKey,
@@ -90,6 +95,10 @@ fun NoteDetailScreen(
         }
     }
 
+    // Планшет: панель не в стеке навигации, поэтому «Назад» после перехода по ссылке — это
+    // шаг по истории хоста (в режиме редактирования «назад» остаётся отменой правки).
+    BackHandler(enabled = tabletPane && canGoBack && !uiState.isEditing) { onBack() }
+
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -105,7 +114,7 @@ fun NoteDetailScreen(
                     // На планшете правая панель постоянно видима — стрелка "назад" в режиме
                     // просмотра не нужна (нет экрана, куда возвращаться); при редактировании
                     // она остаётся — это "отменить правку", а не выход из панели.
-                    if (uiState.isEditing || !tabletPane) {
+                    if (uiState.isEditing || !tabletPane || canGoBack) {
                         IconButton(onClick = { if (uiState.isEditing) viewModel.onCancelEdit() else onBack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                         }
@@ -193,6 +202,7 @@ fun NoteDetailScreen(
                 MarkdownEditor(
                     value = uiState.content,
                     onValueChange = viewModel::onContentChange,
+                    linkTitles = uiState.wikiSuggestionTitles,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 )
             } else {
@@ -211,8 +221,11 @@ fun NoteDetailScreen(
                 MarkdownViewer(
                     markdown = uiState.content,
                     onToggleTask = viewModel::onToggleTask,
+                    wikiTitleIndex = uiState.wikiTitleIndex,
+                    onOpenWikiLink = { id -> if (id != uiState.localId) onOpenNote(id) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 )
+                BacklinksSection(backlinks = uiState.backlinks, onOpen = onOpenNote)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,

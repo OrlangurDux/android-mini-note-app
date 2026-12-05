@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -46,6 +47,8 @@ import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
+import app.mininote.mininote.util.findWikiLinks
+import app.mininote.mininote.util.normalizeTitle
 import app.mininote.mininote.util.taskStateOf
 import org.commonmark.node.Text as MdText
 
@@ -55,6 +58,13 @@ private val markdownParser: Parser by lazy {
 }
 
 private val LocalTaskToggle = staticCompositionLocalOf<((Int) -> Unit)?> { null }
+
+/** Разрешение `[[...]]`: [titleIndex] — нормализованный заголовок → localId, [onOpen] — тап по ссылке. */
+private class WikiContext(val titleIndex: Map<String, Long>, val onOpen: (Long) -> Unit)
+
+private val LocalWikiContext = staticCompositionLocalOf<WikiContext?> { null }
+
+private class InlineStyle(val link: Color, val code: Color, val wikiMuted: Color, val wiki: WikiContext?)
 
 /**
  * Рендерит markdown как обычный текст заметки. Собственный небольшой рендерер поверх
@@ -71,9 +81,13 @@ fun MarkdownViewer(
     modifier: Modifier = Modifier,
     /** Вызывается с номером строки (0-based) исходного markdown при тапе по чекбоксу `[ ]`; null — чекбоксы только для чтения. */
     onToggleTask: ((lineIndex: Int) -> Unit)? = null,
+    /** Нормализованный заголовок → localId заметки; null — `[[...]]` остаются обычным текстом. */
+    wikiTitleIndex: Map<String, Long>? = null,
+    onOpenWikiLink: (Long) -> Unit = {},
 ) {
     val document = remember(markdown) { markdownParser.parse(markdown) }
-    CompositionLocalProvider(LocalTaskToggle provides onToggleTask) {
+    val wiki = remember(wikiTitleIndex, onOpenWikiLink) { wikiTitleIndex?.let { WikiContext(it, onOpenWikiLink) } }
+    CompositionLocalProvider(LocalTaskToggle provides onToggleTask, LocalWikiContext provides wiki) {
         Column(modifier = modifier) {
             RenderBlock(document)
         }
@@ -204,28 +218,63 @@ private fun CodeBlock(code: String) {
 
 @Composable
 private fun buildInline(node: Node): AnnotatedString {
-    val linkColor = MaterialTheme.colorScheme.primary
-    val codeBackground = MaterialTheme.colorScheme.surfaceVariant
-    return buildAnnotatedString { appendInline(node, linkColor, codeBackground) }
+    val style = InlineStyle(
+        link = MaterialTheme.colorScheme.primary,
+        code = MaterialTheme.colorScheme.surfaceVariant,
+        wikiMuted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        wiki = LocalWikiContext.current,
+    )
+    return buildAnnotatedString { appendInline(node, style, insideLink = false) }
 }
 
-private fun AnnotatedString.Builder.appendInline(node: Node, linkColor: androidx.compose.ui.graphics.Color, codeBackground: androidx.compose.ui.graphics.Color) {
+private fun AnnotatedString.Builder.appendWikiText(literal: String, style: InlineStyle) {
+    val wiki = style.wiki
+    val links = if (wiki == null) emptyList() else findWikiLinks(literal)
+    if (links.isEmpty()) {
+        append(literal)
+        return
+    }
+    var pos = 0
+    for (link in links) {
+        append(literal.substring(pos, link.range.first))
+        val id = wiki!!.titleIndex[normalizeTitle(link.target)]
+        if (id != null) {
+            withLink(
+                LinkAnnotation.Clickable(
+                    tag = "wiki:$id",
+                    styles = TextLinkStyles(
+                        style = SpanStyle(color = style.link, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline),
+                    ),
+                    linkInteractionListener = { wiki.onOpen(id) },
+                ),
+            ) { append(link.display) }
+        } else {
+            pushStyle(SpanStyle(color = style.wikiMuted))
+            append(link.display)
+            pop()
+        }
+        pos = link.range.last + 1
+    }
+    append(literal.substring(pos))
+}
+
+private fun AnnotatedString.Builder.appendInline(node: Node, style: InlineStyle, insideLink: Boolean) {
     var child = node.firstChild
     while (child != null) {
         when (val current = child) {
-            is MdText -> append(current.literal)
+            is MdText -> if (insideLink) append(current.literal) else appendWikiText(current.literal, style)
             is Emphasis -> {
                 pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                appendInline(current, linkColor, codeBackground)
+                appendInline(current, style, insideLink)
                 pop()
             }
             is StrongEmphasis -> {
                 pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                appendInline(current, linkColor, codeBackground)
+                appendInline(current, style, insideLink)
                 pop()
             }
             is Code -> {
-                pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground))
+                pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = style.code))
                 append(current.literal)
                 pop()
             }
@@ -233,16 +282,16 @@ private fun AnnotatedString.Builder.appendInline(node: Node, linkColor: androidx
                 withLink(
                     LinkAnnotation.Url(
                         current.destination,
-                        TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                        TextLinkStyles(style = SpanStyle(color = style.link, textDecoration = TextDecoration.Underline)),
                     ),
                 ) {
-                    appendInline(current, linkColor, codeBackground)
+                    appendInline(current, style, insideLink = true)
                 }
             }
             is Image -> append(current.title ?: "")
             is SoftLineBreak -> append(" ")
             is HardLineBreak -> append("\n")
-            else -> appendInline(current, linkColor, codeBackground)
+            else -> appendInline(current, style, insideLink)
         }
         child = child.next
     }

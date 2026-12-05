@@ -95,7 +95,7 @@ fun HomeScreen(
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 when (tab) {
                     HomeTab.Notes -> NotesTwoPane(onSessionExpired = onSessionExpired)
-                    HomeTab.Categories -> CategoriesScreen()
+                    HomeTab.Categories -> CategoriesScreen(onOpenCategory = { tab = HomeTab.Notes })
                     HomeTab.Profile -> ProfileScreen(onLoggedOut = onLoggedOut, onNavigateToAbout = onNavigateToAbout)
                 }
             }
@@ -138,7 +138,7 @@ fun HomeScreen(
                         onCreateNote = { onOpenNoteDetail(null, true) },
                         onSessionExpired = onSessionExpired,
                     )
-                    HomeTab.Categories -> CategoriesScreen()
+                    HomeTab.Categories -> CategoriesScreen(onOpenCategory = { tab = HomeTab.Notes })
                     HomeTab.Profile -> ProfileScreen(onLoggedOut = onLoggedOut, onNavigateToAbout = onNavigateToAbout)
                 }
             }
@@ -156,6 +156,8 @@ fun HomeScreen(
 private fun NotesTwoPane(onSessionExpired: () -> Unit) {
     var selectedLocalId by rememberSaveable { mutableStateOf<Long?>(null) }
     var isCreatingNew by rememberSaveable { mutableStateOf(false) }
+    // История переходов по `[[ссылкам]]`/упоминаниям внутри панели; «назад» снимает верхний элемент.
+    var history by rememberSaveable { mutableStateOf(listOf<Long>()) }
 
     val selection: NoteSelection = when {
         isCreatingNew -> NoteSelection.New
@@ -166,12 +168,28 @@ private fun NotesTwoPane(onSessionExpired: () -> Unit) {
     fun clearSelection() {
         selectedLocalId = null
         isCreatingNew = false
+        history = emptyList()
+    }
+
+    fun openFromLink(id: Long) {
+        selectedLocalId?.let { history = history + it }
+        selectedLocalId = id
+        isCreatingNew = false
+    }
+
+    fun goBack() {
+        if (history.isEmpty()) {
+            clearSelection()
+        } else {
+            selectedLocalId = history.last()
+            history = history.dropLast(1)
+        }
     }
 
     Row(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
             NotesListScreen(
-                onOpenNote = { localId -> selectedLocalId = localId; isCreatingNew = false },
+                onOpenNote = { localId -> selectedLocalId = localId; isCreatingNew = false; history = emptyList() },
                 onCreateNote = { selectedLocalId = null; isCreatingNew = true },
                 onSessionExpired = onSessionExpired,
                 selectedLocalId = (selection as? NoteSelection.Existing)?.localId,
@@ -196,7 +214,9 @@ private fun NotesTwoPane(onSessionExpired: () -> Unit) {
                     startInEdit = false,
                     tabletPane = true,
                     viewModelKey = "note-${current.localId}",
-                    onBack = ::clearSelection,
+                    onBack = ::goBack,
+                    onOpenNote = ::openFromLink,
+                    canGoBack = history.isNotEmpty(),
                 )
             }
         }

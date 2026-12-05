@@ -59,13 +59,13 @@
 
     <string name="forgot_title">Password recovery</string>
     <string name="forgot_email_field_label">Email</string>
-    <string name="forgot_email_subtitle">Enter your account email — we\'ll send you a 6-digit code.</string>
+    <string name="forgot_email_subtitle">Enter your account email — we\'ll send you a recovery code.</string>
     <string name="forgot_email_not_found">No account found with this email</string>
     <string name="forgot_send_code">Send code</string>
     <string name="forgot_code_title">Confirmation code</string>
-    <string name="forgot_code_subtitle">We sent a 6-digit code to %1$s</string>
+    <string name="forgot_code_subtitle">We sent a recovery code to %1$s</string>
     <string name="forgot_code_field_label">Code</string>
-    <string name="forgot_code_hint">The code must be 6 digits</string>
+    <string name="forgot_code_hint">Paste the whole code (token) from the email</string>
     <string name="forgot_new_password_title">New password</string>
     <string name="forgot_update_password">Update password</string>
     <string name="forgot_done_title">Password updated</string>
@@ -75,6 +75,8 @@
     <string name="notes_title">Notes</string>
     <string name="notes_new">New note</string>
     <string name="notes_empty">Nothing found</string>
+    <string name="note_backlinks_title">Mentions (%d)</string>
+    <string name="wiki_suggestions_label">Link to note</string>
     <string name="notes_untitled">Untitled</string>
     <string name="notes_search_placeholder">Search notes</string>
     <string name="notes_filter_all">All</string>

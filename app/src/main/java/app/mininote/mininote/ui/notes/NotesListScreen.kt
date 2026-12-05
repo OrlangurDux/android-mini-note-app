@@ -22,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -46,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,8 +117,11 @@ fun NotesListScreen(
                 }
                 FilterChipsRow(
                     categories = uiState.categories,
-                    selected = uiState.filter,
-                    onSelect = viewModel::onFilterSelected,
+                    filter = uiState.filter,
+                    onResetFilters = viewModel::onResetFilters,
+                    onStatusToggle = viewModel::onStatusToggle,
+                    onCategorySelected = viewModel::onCategorySelected,
+                    onStarredChange = viewModel::onStarredChange,
                 )
             }
         },
@@ -171,36 +176,49 @@ fun NotesListScreen(
 @Composable
 private fun FilterChipsRow(
     categories: List<CategoryEntity>,
-    selected: NotesFilter,
-    onSelect: (NotesFilter) -> Unit,
+    filter: NotesFilter,
+    onResetFilters: () -> Unit,
+    onStatusToggle: (String) -> Unit,
+    onCategorySelected: (Long?) -> Unit,
+    onStarredChange: (Boolean) -> Unit,
 ) {
     var showCategorySheet by remember { mutableStateOf(false) }
-    val selectedCategoryName = (selected as? NotesFilter.Category)
-        ?.let { filter -> categories.firstOrNull { it.localId == filter.localId }?.name }
+    val selectedCategoryName = filter.categoryLocalId
+        ?.let { id -> categories.firstOrNull { it.localId == id }?.name }
+
+    // Чип категории стоит последним и в узком экране уходит за край: при выбранной категории
+    // (в том числе восстановленной после перезапуска или выставленной из вкладки "Категории")
+    // прокручиваем ряд к нему, чтобы активный фильтр был виден.
+    val listState = rememberLazyListState()
+    val categoryChipIndex = 1 + NoteStatus.entries.size
+    LaunchedEffect(filter.categoryLocalId != null) {
+        if (filter.categoryLocalId != null) listState.animateScrollToItem(categoryChipIndex)
+    }
 
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         LazyRow(
+            state = listState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
                 FilterChip(
-                    selected = selected == NotesFilter.All,
-                    onClick = { onSelect(NotesFilter.All) },
+                    selected = filter.isEmpty,
+                    onClick = onResetFilters,
                     label = { Text(stringResource(R.string.notes_filter_all)) },
                 )
             }
             items(NoteStatus.entries.toList()) { status ->
                 FilterChip(
-                    selected = selected == NotesFilter.Status(status.apiValue),
-                    onClick = { onSelect(NotesFilter.Status(status.apiValue)) },
+                    selected = filter.status == status.apiValue,
+                    onClick = { onStatusToggle(status.apiValue) },
                     label = { Text(stringResource(status.labelRes)) },
                 )
             }
             item {
                 FilterChip(
-                    selected = selected is NotesFilter.Category,
+                    selected = filter.categoryLocalId != null,
                     onClick = { showCategorySheet = true },
                     label = {
                         Text(
@@ -214,16 +232,15 @@ private fun FilterChipsRow(
         }
         // Иконка вместо текста: фиксированный элемент в углу не должен конкурировать за ширину с чипами
         // в узкой панели списка (планшет, два столбца).
-        val starredSelected = selected == NotesFilter.Starred
         IconToggleButton(
-            checked = starredSelected,
-            onCheckedChange = { onSelect(if (it) NotesFilter.Starred else NotesFilter.All) },
+            checked = filter.starred,
+            onCheckedChange = onStarredChange,
             modifier = Modifier.padding(end = 8.dp),
         ) {
             Icon(
-                imageVector = if (starredSelected) Icons.Filled.Star else Icons.Outlined.Star,
+                imageVector = if (filter.starred) Icons.Filled.Star else Icons.Outlined.Star,
                 contentDescription = stringResource(R.string.notes_filter_starred),
-                tint = if (starredSelected) MaterialTheme.extraColors.starred else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (filter.starred) MaterialTheme.extraColors.starred else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -231,8 +248,9 @@ private fun FilterChipsRow(
     if (showCategorySheet) {
         CategoryPickerSheet(
             categories = categories,
+            activeLocalId = filter.categoryLocalId,
             onSelect = { localId ->
-                onSelect(if (localId == null) NotesFilter.All else NotesFilter.Category(localId))
+                onCategorySelected(localId)
                 showCategorySheet = false
             },
             onDismiss = { showCategorySheet = false },
@@ -243,6 +261,7 @@ private fun FilterChipsRow(
 @Composable
 private fun CategoryPickerSheet(
     categories: List<CategoryEntity>,
+    activeLocalId: Long?,
     onSelect: (Long?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -251,12 +270,22 @@ private fun CategoryPickerSheet(
             item {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.category_all_categories)) },
+                    trailingContent = if (activeLocalId == null) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.clickable { onSelect(null) },
                 )
             }
             items(buildCategoryTree(categories), key = { it.category.localId }) { node ->
                 ListItem(
                     headlineContent = { Text(node.category.name) },
+                    trailingContent = if (node.category.localId == activeLocalId) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .padding(start = (node.depth * 16).dp)
                         .clickable { onSelect(node.category.localId) },

@@ -47,7 +47,7 @@ import app.mininote.mininote.ui.components.ErrorBanner
 import app.mininote.mininote.util.CategoryNode
 
 @Composable
-fun CategoriesScreen(viewModel: CategoriesViewModel = hiltViewModel()) {
+fun CategoriesScreen(onOpenCategory: () -> Unit = {}, viewModel: CategoriesViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsState()
 
     Scaffold(
@@ -76,6 +76,7 @@ fun CategoriesScreen(viewModel: CategoriesViewModel = hiltViewModel()) {
                     items(uiState.nodes, key = { it.category.localId }) { node ->
                         CategoryRow(
                             node = node,
+                            onOpen = { viewModel.onOpenCategory(node.category.localId); onOpenCategory() },
                             onEdit = { viewModel.onRequestEdit(node.category) },
                             onDelete = { viewModel.onRequestDelete(node.category.localId) },
                         )
@@ -108,8 +109,8 @@ fun CategoriesScreen(viewModel: CategoriesViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun CategoryRow(node: CategoryNode, onEdit: () -> Unit, onDelete: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+private fun CategoryRow(node: CategoryNode, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

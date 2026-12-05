@@ -106,6 +106,7 @@ fun MiniNoteNavHost(startDestination: Route) {
                 localId = route.localId,
                 startInEdit = route.startInEdit,
                 onBack = { navController.popBackStack() },
+                onOpenNote = { id -> navController.navigate(Route.NoteDetail(localId = id)) },
             )
         }
         composable<Route.About> {

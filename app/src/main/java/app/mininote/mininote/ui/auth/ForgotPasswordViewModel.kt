@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+private const val MAX_RESTORE_TOKEN_LENGTH = 64
+const val MIN_RESTORE_TOKEN_LENGTH = 6
+
 enum class ForgotNavEvent { ToCode, ToNew, ToDone }
 
 data class ForgotUiState(
@@ -33,7 +36,7 @@ data class ForgotUiState(
  * Общее состояние для всех 4 экранов "Забыли пароль" (scoped на вложенный nav-граф).
  * Бэкенд не даёт отдельного эндпоинта проверки кода (см. project memory) — код реально
  * проверяется только на финальном вызове confirmPasswordReset, поэтому шаг ForgotCode
- * валидирует только формат (6 цифр), а ошибка неверного кода всплывает на ForgotNew.
+ * валидирует только формат (непустой токен из букв/цифр), а ошибка неверного кода всплывает на ForgotNew.
  */
 @HiltViewModel
 class ForgotPasswordViewModel @Inject constructor(
@@ -48,9 +51,10 @@ class ForgotPasswordViewModel @Inject constructor(
 
     fun onEmailChange(value: String) = _uiState.update { it.copy(email = value, emailStepError = null) }
     fun onCodeChange(value: String) {
-        if (value.length <= 6 && value.all { it.isDigit() }) {
-            _uiState.update { it.copy(code = value) }
-        }
+        // Поле restore_token — токен из письма (32 hex-символа), а не короткий цифровой код; при
+        // вставке из письма отбрасываем пробелы/переводы строк, регистр не меняем.
+        val token = value.filter { it.isLetterOrDigit() && it.code < 128 }.take(MAX_RESTORE_TOKEN_LENGTH)
+        _uiState.update { it.copy(code = token) }
     }
     fun onPasswordChange(value: String) = _uiState.update { it.copy(password = value, newPasswordStepError = null) }
     fun onConfirmPasswordChange(value: String) = _uiState.update { it.copy(confirmPassword = value, newPasswordStepError = null) }
@@ -89,7 +93,7 @@ class ForgotPasswordViewModel @Inject constructor(
     }
 
     fun submitCode() {
-        if (_uiState.value.code.length == 6) {
+        if (_uiState.value.code.length >= MIN_RESTORE_TOKEN_LENGTH) {
             viewModelScope.launch { _navEvents.send(ForgotNavEvent.ToNew) }
         }
     }

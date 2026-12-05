@@ -4,7 +4,12 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mininote.mininote.R
+import app.mininote.mininote.util.Backlink
+import app.mininote.mininote.util.LinkIndexer
+import app.mininote.mininote.util.LinkableNote
+import app.mininote.mininote.util.buildTitleIndex
 import app.mininote.mininote.util.toggleTaskAtLine
+import app.mininote.mininote.util.wikiSnippet
 import app.mininote.mininote.data.local.db.entity.CategoryEntity
 import app.mininote.mininote.data.local.db.entity.hasConflict
 import app.mininote.mininote.data.repository.CategoriesRepository
@@ -15,7 +20,14 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +57,18 @@ data class NoteDetailUiState(
     val hasConflict: Boolean = false,
     val conflictServerTitle: String? = null,
     val conflictServerNote: String? = null,
+    /** Нормализованный заголовок → localId: разрешение `[[...]]` в просмотре. */
+    val wikiTitleIndex: Map<String, Long> = emptyMap(),
+    /** Заголовки для подсказки при вводе `[[` (без текущей заметки). */
+    val wikiSuggestionTitles: List<String> = emptyList(),
+    val backlinks: List<Backlink> = emptyList(),
+)
+
+/** Всё, что вычисляется из текстов заметок (в фоне, см. [NoteDetailViewModel.linkData]). */
+private data class LinkData(
+    val titleIndex: Map<String, Long> = emptyMap(),
+    val titles: List<String> = emptyList(),
+    val backlinks: List<Backlink> = emptyList(),
 )
 
 /**
@@ -90,12 +114,38 @@ class NoteDetailViewModel @AssistedInject constructor(
     // экран уже был открыт в момент, когда SyncWorker его нашёл, без необходимости уйти-вернуться.
     private val observedNote = initialLocalId?.let { notesRepository.observeNote(it) } ?: flowOf(null)
 
+    /**
+     * Индекс заголовков, подсказки и упоминания считаются вне UI-потока и пересчитываются только
+     * при изменении заметок; разбор текста каждой заметки кэширует [LinkIndexer] (повторно
+     * разбираются только изменившиеся). Новый индексатор — на каждую подписку на flow.
+     */
+    private val linkData: Flow<LinkData> = flow {
+        val indexer = LinkIndexer()
+        emitAll(
+            notesRepository.observeNotes().map { entities ->
+                val notes = entities.map { LinkableNote(it.localId, it.title, it.note) }
+                val index = buildTitleIndex(notes)
+                val current = draft.value.localId
+                LinkData(
+                    titleIndex = index,
+                    titles = notes.filter { it.localId != current && it.title.isNotBlank() }.map { it.title },
+                    backlinks = if (current == null) emptyList() else indexer.backlinksTo(current, notes, index)
+                        .map { Backlink(it.localId, it.title, wikiSnippet(it.note)) },
+                )
+            },
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<NoteDetailUiState> = combine(
         draft,
         categoriesRepository.observeCategories(),
         observedNote,
-    ) { state, categories, note ->
+        linkData,
+    ) { state, categories, note, links ->
         state.copy(
+            wikiTitleIndex = links.titleIndex,
+            wikiSuggestionTitles = links.titles,
+            backlinks = links.backlinks,
             categories = categories,
             hasConflict = note?.hasConflict ?: false,
             conflictServerTitle = note?.conflictServerTitle,

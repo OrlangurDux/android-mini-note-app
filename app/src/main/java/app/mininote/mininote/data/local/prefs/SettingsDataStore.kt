@@ -22,12 +22,20 @@ class SettingsDataStore @Inject constructor(
     private object Keys {
         val SELECTED_SERVER_ID = longPreferencesKey("selected_server_id")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val NOTES_FILTER = stringPreferencesKey("notes_filter")
     }
 
     val selectedServerId: Flow<Long?> = context.dataStore.data.map { it[Keys.SELECTED_SERVER_ID] }
 
     suspend fun setSelectedServerId(id: Long) {
         context.dataStore.edit { it[Keys.SELECTED_SERVER_ID] = id }
+    }
+
+    /** Сериализованный фильтр списка заметок (см. NotesFilter.encode); null — по умолчанию "Все". */
+    val notesFilter: Flow<String?> = context.dataStore.data.map { it[Keys.NOTES_FILTER] }
+
+    suspend fun setNotesFilter(raw: String?) {
+        context.dataStore.edit { if (raw == null) it.remove(Keys.NOTES_FILTER) else it[Keys.NOTES_FILTER] = raw }
     }
 
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->

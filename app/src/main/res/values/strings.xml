@@ -59,13 +59,13 @@
 
     <string name="forgot_title">Восстановление</string>
     <string name="forgot_email_field_label">Email</string>
-    <string name="forgot_email_subtitle">Введите email от аккаунта — пришлём 6-значный код.</string>
+    <string name="forgot_email_subtitle">Введите email от аккаунта — пришлём код восстановления.</string>
     <string name="forgot_email_not_found">Аккаунт с таким email не найден</string>
     <string name="forgot_send_code">Отправить код</string>
     <string name="forgot_code_title">Код подтверждения</string>
-    <string name="forgot_code_subtitle">Мы отправили 6-значный код на %1$s</string>
+    <string name="forgot_code_subtitle">Мы отправили код восстановления на %1$s</string>
     <string name="forgot_code_field_label">Код</string>
-    <string name="forgot_code_hint">Код должен содержать 6 цифр</string>
+    <string name="forgot_code_hint">Вставьте код (токен) из письма целиком</string>
     <string name="forgot_new_password_title">Новый пароль</string>
     <string name="forgot_update_password">Обновить пароль</string>
     <string name="forgot_done_title">Пароль обновлён</string>
@@ -75,6 +75,8 @@
     <string name="notes_title">Заметки</string>
     <string name="notes_new">Новая заметка</string>
     <string name="notes_empty">Ничего не найдено</string>
+    <string name="note_backlinks_title">Упоминания (%d)</string>
+    <string name="wiki_suggestions_label">Ссылка на заметку</string>
     <string name="notes_untitled">Без названия</string>
     <string name="notes_search_placeholder">Поиск заметок</string>
     <string name="notes_filter_all">Все</string>

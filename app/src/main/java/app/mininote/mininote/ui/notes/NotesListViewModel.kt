@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.mininote.mininote.data.connectivity.ConnectivityObserver
 import app.mininote.mininote.data.local.db.entity.CategoryEntity
 import app.mininote.mininote.data.local.db.entity.NoteEntity
+import app.mininote.mininote.data.local.prefs.SettingsDataStore
 import app.mininote.mininote.data.remote.ApiResult
 import app.mininote.mininote.data.repository.AuthRepository
 import app.mininote.mininote.data.repository.CategoriesRepository
@@ -28,17 +29,60 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-sealed interface NotesFilter {
-    data object All : NotesFilter
-    data object Starred : NotesFilter
-    data class Category(val localId: Long) : NotesFilter
-    data class Status(val status: String) : NotesFilter
+/** Комбинируемый фильтр (спека v2.1 §6.18): три независимых измерения — статус, категория
+ * (с вложенными) и избранное — накладываются одновременно по AND. Все пустые = "Все". */
+data class NotesFilter(
+    val status: String? = null,
+    val categoryLocalId: Long? = null,
+    val starred: Boolean = false,
+) {
+    val isEmpty: Boolean get() = status == null && categoryLocalId == null && !starred
+}
+
+/** Формат для DataStore: активные части через "+" в фиксированном порядке —
+ * "status:<apiValue>+category:<localId>+starred", отсутствующие измерения опускаются;
+ * "all" — всё сброшено. Легаси-значения единого фильтра ("starred", "category:5", "status:draft")
+ * декодируются тем же кодом — они просто части без "+". */
+fun NotesFilter.encode(): String {
+    val parts = mutableListOf<String>()
+    status?.let { parts += "status:$it" }
+    categoryLocalId?.let { parts += "category:$it" }
+    if (starred) parts += "starred"
+    return if (parts.isEmpty()) "all" else parts.joinToString("+")
+}
+
+fun decodeNotesFilter(raw: String?): NotesFilter {
+    if (raw.isNullOrBlank() || raw == "all") return NotesFilter()
+    var status: String? = null
+    var categoryLocalId: Long? = null
+    var starred = false
+    raw.split("+").forEach { part ->
+        when {
+            part == "starred" -> starred = true
+            part.startsWith("status:") -> status = part.removePrefix("status:")
+            part.startsWith("category:") -> categoryLocalId = part.removePrefix("category:").toLongOrNull()
+        }
+    }
+    return NotesFilter(status = status, categoryLocalId = categoryLocalId, starred = starred)
+}
+
+/** AND-комбинация измерений. Категория-фильтр включает заметки дочерних категорий — выбрав
+ * родителя, пользователь ожидает увидеть всё поддерево, а не только заметки без вложенности. */
+fun matchesNotesFilter(note: NoteEntity, filter: NotesFilter, categories: List<CategoryEntity>): Boolean {
+    if (filter.status != null && note.status != filter.status) return false
+    if (filter.starred && !note.isStarred) return false
+    if (filter.categoryLocalId != null) {
+        val inTree = note.categoryLocalId == filter.categoryLocalId ||
+            note.categoryLocalId in descendantsOf(filter.categoryLocalId, categories)
+        if (!inTree) return false
+    }
+    return true
 }
 
 data class NotesListUiState(
     val notes: List<NoteEntity> = emptyList(),
     val categories: List<CategoryEntity> = emptyList(),
-    val filter: NotesFilter = NotesFilter.All,
+    val filter: NotesFilter = NotesFilter(),
     val searchQuery: String = "",
     val isSearchVisible: Boolean = false,
     val searchResults: List<NoteEntity>? = null,
@@ -51,22 +95,12 @@ data class NotesListUiState(
         get() = if (searchQuery.isNotBlank()) {
             searchResults.orEmpty()
         } else {
-            notes.filter { note ->
-                when (val currentFilter = filter) {
-                    NotesFilter.All -> true
-                    NotesFilter.Starred -> note.isStarred
-                    // Категория-фильтр включает и заметки дочерних категорий — выбрав родителя,
-                    // пользователь ожидает увидеть всё поддерево, а не только заметки без вложенности.
-                    is NotesFilter.Category -> note.categoryLocalId == currentFilter.localId ||
-                        note.categoryLocalId in descendantsOf(currentFilter.localId, categories)
-                    is NotesFilter.Status -> note.status == currentFilter.status
-                }
-            }
+            notes.filter { note -> matchesNotesFilter(note, filter, categories) }
         }
 }
 
 private data class LocalUiState(
-    val filter: NotesFilter = NotesFilter.All,
+    val filter: NotesFilter = NotesFilter(),
     val searchQuery: String = "",
     val isSearchVisible: Boolean = false,
     val searchResults: List<NoteEntity>? = null,
@@ -82,6 +116,7 @@ class NotesListViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val connectivityObserver: ConnectivityObserver,
     private val syncScheduler: SyncScheduler,
+    private val settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(LocalUiState())
@@ -100,7 +135,15 @@ class NotesListViewModel @Inject constructor(
         NotesListUiState(
             notes = notes,
             categories = categories,
-            filter = local.filter,
+            // Сохранённая категория могла быть удалена — тогда снимается только измерение
+            // категории, остальные измерения комбинации сохраняются (спека §6.18).
+            filter = local.filter.let { f ->
+                if (f.categoryLocalId != null && categories.none { it.localId == f.categoryLocalId }) {
+                    f.copy(categoryLocalId = null)
+                } else {
+                    f
+                }
+            },
             searchQuery = local.searchQuery,
             isSearchVisible = local.isSearchVisible,
             searchResults = local.searchResults,
@@ -119,6 +162,17 @@ class NotesListViewModel @Inject constructor(
 
     init {
         refresh()
+        // Фильтр живёт в DataStore: переживает закрытие приложения, и его же выставляет вкладка
+        // "Категории". Смена фильтра закрывает поиск — иначе результаты поиска перекрыли бы фильтр.
+        viewModelScope.launch {
+            settingsDataStore.notesFilter.distinctUntilChanged().collect { raw ->
+                val filter = decodeNotesFilter(raw)
+                localState.update {
+                    if (it.filter == filter) it else it.copy(filter = filter, searchQuery = "", isSearchVisible = false, searchResults = null)
+                }
+                searchQueryState.value = localState.value.searchQuery
+            }
+        }
         viewModelScope.launch {
             searchQueryState
                 .debounce(350)
@@ -164,8 +218,34 @@ class NotesListViewModel @Inject constructor(
         syncScheduler.enqueueOneTime()
     }
 
-    fun onFilterSelected(filter: NotesFilter) {
+    /** Чип "Все" — не измерение, а сброс: очищает все измерения сразу. */
+    fun onResetFilters() = applyFilter(NotesFilter())
+
+    /** Повторный тап по активному чипу статуса снимает именно его, не трогая остальные измерения. */
+    fun onStatusToggle(status: String) {
+        val current = localState.value.filter
+        applyFilter(current.copy(status = if (current.status == status) null else status))
+    }
+
+    /** Выбор категории в листе; повторный тап по уже активной снимает измерение (null — тоже снятие). */
+    fun onCategorySelected(localId: Long?) {
+        val current = localState.value.filter
+        val newCategory = when {
+            localId == null -> null
+            current.categoryLocalId == localId -> null
+            else -> localId
+        }
+        applyFilter(current.copy(categoryLocalId = newCategory))
+    }
+
+    /** Звезда — самостоятельный переключатель, независимый от статуса и категории. */
+    fun onStarredChange(enabled: Boolean) {
+        applyFilter(localState.value.filter.copy(starred = enabled))
+    }
+
+    private fun applyFilter(filter: NotesFilter) {
         localState.update { it.copy(filter = filter) }
+        viewModelScope.launch { settingsDataStore.setNotesFilter(filter.encode()) }
     }
 
     fun onSearchQueryChange(query: String) {

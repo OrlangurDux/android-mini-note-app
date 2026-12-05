@@ -3,7 +3,10 @@ package app.mininote.mininote.ui.categories
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mininote.mininote.data.local.db.entity.CategoryEntity
+import app.mininote.mininote.data.local.prefs.SettingsDataStore
 import app.mininote.mininote.data.repository.CategoriesRepository
+import app.mininote.mininote.ui.notes.NotesFilter
+import app.mininote.mininote.ui.notes.encode
 import app.mininote.mininote.util.CategoryNode
 import app.mininote.mininote.util.buildCategoryTree
 import app.mininote.mininote.util.descendantsOf
@@ -39,7 +42,16 @@ data class CategoriesUiState(
 @HiltViewModel
 class CategoriesViewModel @Inject constructor(
     private val categoriesRepository: CategoriesRepository,
+    private val settingsDataStore: SettingsDataStore,
 ) : ViewModel() {
+
+    /** Тап по категории: список заметок показывает только её (с вложенными). Остальные измерения
+     * фильтра при этом сбрасываются — переход является явным жестом "покажи именно эту категорию"
+     * (спека §6.18), поэтому сериализуется комбинация из одного измерения категории. */
+    fun onOpenCategory(localId: Long) {
+        viewModelScope.launch { settingsDataStore.setNotesFilter(NotesFilter(categoryLocalId = localId).encode()) }
+    }
+
 
     private data class LocalState(
         val isLoading: Boolean = false,
